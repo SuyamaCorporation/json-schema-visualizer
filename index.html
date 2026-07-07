@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JSON Schema ビジュアライザー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .tree-node { border-left: 2px solid #374151; margin-left: 16px; padding-left: 12px; }
+  .tree-root { border-left: none; margin-left: 0; padding-left: 0; }
+  .type-string { color: #60a5fa; }
+  .type-number { color: #34d399; }
+  .type-boolean { color: #fbbf24; }
+  .type-array { color: #a78bfa; }
+  .type-object { color: #fb923c; }
+  .type-null { color: #9ca3af; }
+  .type-integer { color: #6ee7b7; }
+  .required-star { color: #f87171; font-weight: bold; }
+  .constraint { font-size: 10px; background: #1f2937; border: 1px solid #374151; border-radius: 4px; padding: 1px 5px; color: #9ca3af; }
+  .error-line { background: #450a0a; border-left: 3px solid #ef4444; }
+  textarea { resize: vertical; }
+  .fade-in { animation: fadeIn 0.2s ease; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  .collapsible { cursor: pointer; user-select: none; }
+  .collapsible:hover { opacity: 0.8; }
+</style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+<div class="max-w-7xl mx-auto px-4 py-6">
+  <div class="text-center mb-6">
+    <h1 class="text-3xl font-bold text-orange-400 mb-1">JSON Schema ビジュアライザー</h1>
+    <p class="text-gray-400 text-sm">JSONスキーマをツリー図で可視化・サンプル生成・バリデーション</p>
+  </div>
+
+  <!-- Presets -->
+  <div class="flex flex-wrap gap-2 mb-4">
+    <span class="text-xs text-gray-500 self-center">プリセット:</span>
+    <button onclick="loadPreset('user')" class="text-xs bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-lg transition">ユーザー</button>
+    <button onclick="loadPreset('product')" class="text-xs bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-lg transition">商品</button>
+    <button onclick="loadPreset('address')" class="text-xs bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-lg transition">住所</button>
+    <button onclick="loadPreset('order')" class="text-xs bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-lg transition">注文</button>
+    <button onclick="loadPreset('blog')" class="text-xs bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded-lg transition">ブログ記事</button>
+  </div>
+
+  <div class="grid lg:grid-cols-2 gap-6">
+    <!-- Left: Input -->
+    <div class="space-y-4">
+      <div class="bg-gray-900 rounded-2xl p-5 border border-gray-800">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold text-gray-200">JSON Schema 入力</h2>
+          <button onclick="parseSchema()" class="bg-orange-600 hover:bg-orange-500 text-white text-xs px-4 py-1.5 rounded-xl transition font-medium">解析 →</button>
+        </div>
+        <textarea id="schemaInput" rows="16" class="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 font-mono text-xs text-gray-200 focus:outline-none focus:border-orange-500" spellcheck="false" oninput="scheduleAutoparse()"></textarea>
+        <div id="parseError" class="hidden mt-2 text-red-400 text-xs"></div>
+      </div>
+
+      <!-- Validate JSON -->
+      <div class="bg-gray-900 rounded-2xl p-5 border border-gray-800">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold text-gray-200">JSONバリデーション</h2>
+          <button onclick="validateJSON()" class="bg-blue-700 hover:bg-blue-600 text-white text-xs px-4 py-1.5 rounded-xl transition font-medium">検証</button>
+        </div>
+        <textarea id="jsonInput" rows="8" placeholder='{"name": "太郎", "age": 25}' class="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 font-mono text-xs text-gray-200 focus:outline-none focus:border-blue-500" spellcheck="false"></textarea>
+        <div id="validationResult" class="hidden mt-3"></div>
+      </div>
+    </div>
+
+    <!-- Right: Tree + Generated JSON -->
+    <div class="space-y-4">
+      <div class="bg-gray-900 rounded-2xl p-5 border border-gray-800">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold text-gray-200">スキーマツリー</h2>
+          <div class="flex gap-2">
+            <button onclick="generateSample()" class="bg-green-700 hover:bg-green-600 text-white text-xs px-3 py-1.5 rounded-xl transition">サンプル生成</button>
+            <button onclick="expandAll()" class="bg-gray-700 hover:bg-gray-600 text-white text-xs px-3 py-1.5 rounded-xl transition">展開</button>
+          </div>
+        </div>
+        <div id="treeView" class="overflow-auto max-h-96 font-mono text-sm">
+          <p class="text-gray-500 text-xs">スキーマを入力して「解析」ボタンを押してください</p>
+        </div>
+      </div>
+
+      <div class="bg-gray-900 rounded-2xl p-5 border border-gray-800">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold text-gray-200">生成されたサンプルJSON</h2>
+          <button onclick="copySample()" class="bg-gray-700 hover:bg-gray-600 text-xs text-white px-3 py-1.5 rounded-xl transition" id="copySampleBtn">コピー</button>
+        </div>
+        <pre id="sampleOutput" class="bg-gray-950 rounded-xl p-4 text-xs font-mono text-green-400 overflow-auto max-h-72">（サンプル生成ボタンを押してください）</pre>
+      </div>
+
+      <!-- Legend -->
+      <div class="bg-gray-900 rounded-2xl p-4 border border-gray-800">
+        <h2 class="font-semibold text-gray-200 mb-3 text-sm">凡例</h2>
+        <div class="grid grid-cols-3 gap-2 text-xs">
+          <div class="flex items-center gap-1"><span class="type-string font-bold">S</span><span class="text-gray-400">string</span></div>
+          <div class="flex items-center gap-1"><span class="type-number font-bold">N</span><span class="text-gray-400">number</span></div>
+          <div class="flex items-center gap-1"><span class="type-boolean font-bold">B</span><span class="text-gray-400">boolean</span></div>
+          <div class="flex items-center gap-1"><span class="type-array font-bold">[]</span><span class="text-gray-400">array</span></div>
+          <div class="flex items-center gap-1"><span class="type-object font-bold">{}</span><span class="text-gray-400">object</span></div>
+          <div class="flex items-center gap-1"><span class="required-star">*</span><span class="text-gray-400">必須フィールド</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const PRESETS = {
+  user: {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "User",
+    "type": "object",
+    "required": ["id", "name", "email"],
+    "properties": {
+      "id": { "type": "integer", "description": "ユーザーID", "minimum": 1 },
+      "name": { "type": "string", "description": "氏名", "minLength": 1, "maxLength": 100 },
+      "email": { "type": "string", "format": "email", "description": "メールアドレス" },
+      "age": { "type": "integer", "minimum": 0, "maximum": 150 },
+      "role": { "type": "string", "enum": ["admin", "user", "guest"] },
+      "active": { "type": "boolean", "default": true },
+      "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 10 },
+      "address": {
+        "type": "object",
+        "properties": {
+          "street": { "type": "string" },
+          "city": { "type": "string" },
+          "zipCode": { "type": "string", "pattern": "^\\d{3}-\\d{4}$" }
+        }
+      }
+    }
+  },
+  product: {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Product",
+    "type": "object",
+    "required": ["sku", "name", "price"],
+    "properties": {
+      "sku": { "type": "string", "pattern": "^[A-Z]{3}-\\d{6}$" },
+      "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "price": { "type": "number", "minimum": 0, "exclusiveMinimum": 0 },
+      "currency": { "type": "string", "enum": ["JPY", "USD", "EUR"], "default": "JPY" },
+      "stock": { "type": "integer", "minimum": 0 },
+      "categories": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+      "specifications": {
+        "type": "object",
+        "additionalProperties": { "type": "string" }
+      },
+      "inStock": { "type": "boolean" },
+      "images": { "type": "array", "items": { "type": "string", "format": "uri" }, "maxItems": 10 }
+    }
+  },
+  address: {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Address",
+    "type": "object",
+    "required": ["postalCode", "prefecture", "city"],
+    "properties": {
+      "postalCode": { "type": "string", "pattern": "^\\d{3}-\\d{4}$", "description": "郵便番号" },
+      "prefecture": { "type": "string", "description": "都道府県", "maxLength": 10 },
+      "city": { "type": "string", "description": "市区町村", "maxLength": 50 },
+      "street": { "type": "string", "description": "番地・建物名" },
+      "building": { "type": "string", "description": "建物名・部屋番号" },
+      "country": { "type": "string", "enum": ["JP", "US", "GB", "DE", "FR"], "default": "JP" },
+      "isDefault": { "type": "boolean", "default": false }
+    }
+  },
+  order: {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Order",
+    "type": "object",
+    "required": ["orderId", "userId", "items", "totalAmount"],
+    "properties": {
+      "orderId": { "type": "string" },
+      "userId": { "type": "integer", "minimum": 1 },
+      "status": { "type": "string", "enum": ["pending", "confirmed", "shipped", "delivered", "cancelled"] },
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "required": ["productId", "quantity", "price"],
+          "properties": {
+            "productId": { "type": "string" },
+            "quantity": { "type": "integer", "minimum": 1 },
+            "price": { "type": "number", "minimum": 0 }
+          }
+        }
+      },
+      "totalAmount": { "type": "number", "minimum": 0 },
+      "createdAt": { "type": "string", "format": "date-time" }
+    }
+  },
+  blog: {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "BlogPost",
+    "type": "object",
+    "required": ["id", "title", "content", "author"],
+    "properties": {
+      "id": { "type": "integer" },
+      "title": { "type": "string", "minLength": 1, "maxLength": 255 },
+      "slug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+      "content": { "type": "string", "minLength": 1 },
+      "excerpt": { "type": "string", "maxLength": 500 },
+      "author": { "type": "string" },
+      "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+      "published": { "type": "boolean", "default": false },
+      "views": { "type": "integer", "minimum": 0 },
+      "publishedAt": { "type": "string", "format": "date-time" }
+    }
+  }
+};
+
+let parsedSchema = null;
+let autoparseTimer = null;
+let collapsed = new Set();
+
+function scheduleAutoparse() {
+  clearTimeout(autoparseTimer);
+  autoparseTimer = setTimeout(parseSchema, 600);
+}
+
+function loadPreset(name) {
+  const schema = PRESETS[name];
+  document.getElementById('schemaInput').value = JSON.stringify(schema, null, 2);
+  parseSchema();
+}
+
+function parseSchema() {
+  const input = document.getElementById('schemaInput').value.trim();
+  const errEl = document.getElementById('parseError');
+  if (!input) { errEl.classList.add('hidden'); document.getElementById('treeView').innerHTML = '<p class="text-gray-500 text-xs">スキーマを入力してください</p>'; return; }
+  try {
+    parsedSchema = JSON.parse(input);
+    errEl.classList.add('hidden');
+    renderTree();
+  } catch(e) {
+    errEl.classList.remove('hidden');
+    errEl.textContent = 'JSON解析エラー: ' + e.message;
+    parsedSchema = null;
+  }
+}
+
+function getTypeColor(type) {
+  const m = { string:'type-string', number:'type-number', integer:'type-integer', boolean:'type-boolean', array:'type-array', object:'type-object', 'null':'type-null' };
+  return m[type] || 'text-gray-400';
+}
+
+function getTypeIcon(type) {
+  const m = { string:'S', number:'N', integer:'I', boolean:'B', array:'[]', object:'{}', 'null':'null' };
+  return m[type] || '?';
+}
+
+function renderConstraints(schema) {
+  const parts = [];
+  if (schema.minimum !== undefined) parts.push(`min:${schema.minimum}`);
+  if (schema.maximum !== undefined) parts.push(`max:${schema.maximum}`);
+  if (schema.minLength !== undefined) parts.push(`minLen:${schema.minLength}`);
+  if (schema.maxLength !== undefined) parts.push(`maxLen:${schema.maxLength}`);
+  if (schema.minItems !== undefined) parts.push(`minItems:${schema.minItems}`);
+  if (schema.maxItems !== undefined) parts.push(`maxItems:${schema.maxItems}`);
+  if (schema.pattern) parts.push(`pattern`);
+  if (schema.format) parts.push(`fmt:${schema.format}`);
+  if (schema.uniqueItems) parts.push(`unique`);
+  if (schema.enum) parts.push(`enum:[${schema.enum.join('|')}]`);
+  if (schema.default !== undefined) parts.push(`default:${JSON.stringify(schema.default)}`);
+  if (schema.exclusiveMinimum !== undefined) parts.push(`excMin:${schema.exclusiveMinimum}`);
+  return parts.map(p => `<span class="constraint ml-1">${p}</span>`).join('');
+}
+
+function renderNode(schema, name, required = false, depth = 0, path = '') {
+  if (!schema) return '';
+  const type = schema.type || (schema.properties ? 'object' : schema.items ? 'array' : '?');
+  const typeClass = getTypeColor(typeof type === 'string' ? type : 'object');
+  const icon = getTypeIcon(typeof type === 'string' ? type : 'object');
+  const req = required ? '<span class="required-star ml-1" title="必須">*</span>' : '';
+  const desc = schema.description ? `<span class="text-gray-500 ml-2 text-xs italic">${schema.description}</span>` : '';
+  const constraints = renderConstraints(schema);
+  const nodeId = path || 'root';
+
+  let children = '';
+  const nodeClass = depth === 0 ? 'tree-root' : 'tree-node';
+
+  if ((type === 'object' || schema.properties) && schema.properties) {
+    const props = Object.entries(schema.properties);
+    const reqFields = new Set(schema.required || []);
+    children = props.map(([k, v]) => renderNode(v, k, reqFields.has(k), depth+1, `${path}.${k}`)).join('');
+  } else if ((type === 'array' || schema.items) && schema.items) {
+    children = renderNode(schema.items, 'items[]', false, depth+1, `${path}[]`);
+  }
+
+  const hasChildren = children !== '';
+  const collapseIcon = hasChildren ? `<span class="text-gray-600 cursor-pointer select-none" onclick="toggleCollapse('${nodeId}')" id="ci-${nodeId}">▾</span>` : '';
+
+  return `<div class="${nodeClass} py-0.5">
+    <div class="flex items-center flex-wrap gap-1">
+      ${collapseIcon}
+      ${name ? `<span class="text-gray-200 font-medium">${name}</span><span class="text-gray-600">:</span>` : ''}
+      <span class="${typeClass} font-bold text-xs px-1.5 py-0.5 rounded bg-gray-800">${icon} ${type}</span>
+      ${req}${desc}${constraints}
+    </div>
+    ${hasChildren ? `<div id="cn-${nodeId}" class="fade-in">${children}</div>` : ''}
+  </div>`;
+}
+
+function toggleCollapse(id) {
+  const el = document.getElementById(`cn-${id}`);
+  const icon = document.getElementById(`ci-${id}`);
+  if (!el) return;
+  if (el.style.display === 'none') {
+    el.style.display = '';
+    if (icon) icon.textContent = '▾';
+    collapsed.delete(id);
+  } else {
+    el.style.display = 'none';
+    if (icon) icon.textContent = '▸';
+    collapsed.add(id);
+  }
+}
+
+function renderTree() {
+  if (!parsedSchema) return;
+  const title = parsedSchema.title || 'Schema';
+  const html = `<div class="text-xs text-gray-500 mb-2">${title}</div>` + renderNode(parsedSchema, '', false, 0, 'root');
+  document.getElementById('treeView').innerHTML = html;
+}
+
+function expandAll() {
+  document.querySelectorAll('[id^="cn-"]').forEach(el => { el.style.display = ''; });
+  document.querySelectorAll('[id^="ci-"]').forEach(el => { el.textContent = '▾'; });
+  collapsed.clear();
+}
+
+// Sample generation
+const SAMPLE_STRINGS = { email: 'user@example.com', uri: 'https://example.com/image.jpg', 'date-time': '2026-07-08T12:00:00Z', date: '2026-07-08', default: 'sample_text' };
+
+function generateValue(schema, name = '') {
+  if (!schema) return null;
+  const type = schema.type || (schema.properties ? 'object' : schema.items ? 'array' : 'string');
+  if (schema.enum) return schema.enum[0];
+  if (schema.default !== undefined) return schema.default;
+  switch(type) {
+    case 'string': {
+      if (schema.format && SAMPLE_STRINGS[schema.format]) return SAMPLE_STRINGS[schema.format];
+      if (name === 'name' || name === 'title') return '山田 太郎';
+      if (name === 'email') return 'user@example.com';
+      if (name === 'slug') return 'sample-slug';
+      if (name === 'content') return 'これはサンプルのコンテンツです。';
+      if (name === 'excerpt') return 'サンプルの抜粋テキスト。';
+      if (schema.pattern) return 'PATTERN_VALUE';
+      const min = schema.minLength || 1;
+      return 'sample'.substring(0, Math.max(min, 6));
+    }
+    case 'integer': return Math.max(schema.minimum || 0, 1);
+    case 'number': return Math.max(schema.minimum || 0, 9.99);
+    case 'boolean': return schema.default !== undefined ? schema.default : true;
+    case 'null': return null;
+    case 'array': {
+      const count = Math.max(schema.minItems || 0, 1);
+      return Array.from({length: Math.min(count, 3)}, () => schema.items ? generateValue(schema.items) : 'item');
+    }
+    case 'object': {
+      if (!schema.properties) return {};
+      const req = new Set(schema.required || []);
+      const obj = {};
+      Object.entries(schema.properties).forEach(([k, v]) => {
+        if (req.has(k) || Math.random() > 0.3) obj[k] = generateValue(v, k);
+      });
+      return obj;
+    }
+    default: return null;
+  }
+}
+
+function generateSample() {
+  if (!parsedSchema) { alert('まずスキーマを解析してください'); return; }
+  const sample = generateValue(parsedSchema);
+  document.getElementById('sampleOutput').textContent = JSON.stringify(sample, null, 2);
+}
+
+function copySample() {
+  const text = document.getElementById('sampleOutput').textContent;
+  navigator.clipboard.writeText(text).then(() => {
+    const btn = document.getElementById('copySampleBtn');
+    btn.textContent = 'コピー完了！';
+    setTimeout(() => { btn.textContent = 'コピー'; }, 2000);
+  });
+}
+
+// Basic validation
+function validateJSON() {
+  const jsonText = document.getElementById('jsonInput').value.trim();
+  const res = document.getElementById('validationResult');
+  if (!parsedSchema) { res.classList.remove('hidden'); res.innerHTML = '<div class="bg-yellow-950 border border-yellow-700 rounded-xl p-3 text-sm text-yellow-300">スキーマが解析されていません</div>'; return; }
+  let data;
+  try { data = JSON.parse(jsonText); } catch(e) {
+    res.classList.remove('hidden');
+    res.innerHTML = `<div class="bg-red-950 border border-red-700 rounded-xl p-3 text-sm text-red-300">JSONパースエラー: ${e.message}</div>`;
+    return;
+  }
+  const errors = validateValue(data, parsedSchema, 'root');
+  res.classList.remove('hidden');
+  if (errors.length === 0) {
+    res.innerHTML = '<div class="bg-green-950 border border-green-700 rounded-xl p-3 text-sm text-green-300">✓ バリデーション成功！スキーマに準拠しています。</div>';
+  } else {
+    res.innerHTML = `<div class="bg-red-950 border border-red-700 rounded-xl p-3 text-sm text-red-300"><div class="font-bold mb-2">✗ ${errors.length}件のエラー</div>${errors.map(e => `<div class="text-xs mb-1">• ${e}</div>`).join('')}</div>`;
+  }
+}
+
+function validateValue(val, schema, path) {
+  const errors = [];
+  if (!schema) return errors;
+  const type = schema.type;
+  if (type) {
+    const typeMap = { string: s => typeof s === 'string', number: s => typeof s === 'number', integer: s => Number.isInteger(s), boolean: s => typeof s === 'boolean', 'null': s => s === null, array: s => Array.isArray(s), object: s => typeof s === 'object' && s !== null && !Array.isArray(s) };
+    if (typeMap[type] && !typeMap[type](val)) errors.push(`${path}: 型エラー (期待: ${type}, 実際: ${typeof val})`);
+  }
+  if (schema.enum && !schema.enum.includes(val)) errors.push(`${path}: 値が enum 範囲外 (${schema.enum.join(', ')})`);
+  if (typeof val === 'string') {
+    if (schema.minLength !== undefined && val.length < schema.minLength) errors.push(`${path}: 文字数が minLength (${schema.minLength}) 未満`);
+    if (schema.maxLength !== undefined && val.length > schema.maxLength) errors.push(`${path}: 文字数が maxLength (${schema.maxLength}) 超過`);
+    if (schema.pattern && !new RegExp(schema.pattern).test(val)) errors.push(`${path}: pattern 不一致`);
+  }
+  if (typeof val === 'number') {
+    if (schema.minimum !== undefined && val < schema.minimum) errors.push(`${path}: minimum (${schema.minimum}) 未満`);
+    if (schema.maximum !== undefined && val > schema.maximum) errors.push(`${path}: maximum (${schema.maximum}) 超過`);
+  }
+  if (Array.isArray(val)) {
+    if (schema.minItems !== undefined && val.length < schema.minItems) errors.push(`${path}: 要素数が minItems (${schema.minItems}) 未満`);
+    if (schema.maxItems !== undefined && val.length > schema.maxItems) errors.push(`${path}: 要素数が maxItems (${schema.maxItems}) 超過`);
+    if (schema.items) val.forEach((item, i) => errors.push(...validateValue(item, schema.items, `${path}[${i}]`)));
+  }
+  if (typeof val === 'object' && val !== null && !Array.isArray(val) && schema.properties) {
+    const req = schema.required || [];
+    req.forEach(r => { if (!(r in val)) errors.push(`${path}.${r}: 必須フィールドが不足`); });
+    Object.entries(schema.properties).forEach(([k, s]) => {
+      if (k in val) errors.push(...validateValue(val[k], s, `${path}.${k}`));
+    });
+  }
+  return errors;
+}
+
+// Init with user preset
+loadPreset('user');
+</script>
+</body>
+</html>
